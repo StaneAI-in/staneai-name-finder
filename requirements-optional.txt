@@ -1,0 +1,2 @@
+# Optional MIT-licensed native acceleration for edit-distance matching.
+RapidFuzz==3.14.3

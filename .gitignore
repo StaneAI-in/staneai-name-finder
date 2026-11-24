@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.local/
+__pycache__/
+*.pyc
+node_modules/
+.venv/
+*.sqlite
+*.sqlite-*
+test-results/
