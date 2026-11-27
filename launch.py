@@ -1,12 +1,11 @@
 import threading
 import webbrowser
-from http.server import ThreadingHTTPServer
 from urllib.request import urlopen
-from app import Handler, PORT
+from app import Handler, PORT, Server
 
 url = f"http://127.0.0.1:{PORT}"
 try:
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    server = Server(("127.0.0.1", PORT), Handler)
 except OSError:
     import json
     try:
@@ -18,6 +17,6 @@ except OSError:
         raise SystemExit("Port is occupied. Set STANEAI_PORT to a free port and retry.")
     webbrowser.open(url)
 else:
-    print("StaneAI Name Finder is running at "+url+" Â· Press Ctrl+C to stop.",flush=True)
+    print("StaneAI Name Finder is running at "+url+" · Press Ctrl+C to stop.",flush=True)
     threading.Timer(.4,webbrowser.open,args=(url,)).start()
     with server: server.serve_forever()

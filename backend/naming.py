@@ -27,6 +27,11 @@ TOPICS = [
  ("Home and interiors","decor home furniture lighting interiors wood pottery","Nook Clay Nest Arch Pine Oak","Aangan Ghar Aakar"),
  ("Logistics","courier transport logistics parcel shipping freight","Fleet Route Parcel Mile Track Port","Raahi Gati Raasta")]
 STOP = set("for the an a of to into and with hai ka ke ki hai hain jo ek liye aur we make your you from business brand bana service services kar mera".split())
+# Plain, overused words that cannot be owned as a brand when used alone.
+GENERIC = set("""box zen form nook hub nest core arc line loop spark bloom pulse nova prism orbit flow edge peak prime
+bite dine taste meal food home kitchen craft studio labs works mint leaf root wave glow bold pure true one go
+hello hey yes daily fresh smart quick easy basket cart plate bowl spoon tiffin lunch thread loom weave silk
+cotton skin care dew balm bean brew roast cup pixel logic data cloud byte code app tech digital node""".split())
 WEIGHTS = dict(relevance=20,originality=20,memorability=15,pronunciation=10,personality=10,differentiation=10,scalability=5,digital=5,cultural=5)
 
 PATTERN_SOURCE = {
@@ -168,10 +173,13 @@ def ai_pool(b,a,research,target):
         raise ValueError("AI provider returned no usable batch. Check the model, credentials, token cap and network.") from None
 
 
-def rank(pool,b,a,*,preferred_source=None):
+def rank(pool,b,a,*,preferred_source=None,similar_to=()):
     forbid = [norm(w.strip()) for w in b.get("forbidden","").split(",") if w.strip()]
     required = [norm(w.strip()) for w in b.get("required","").split(",") if w.strip()]
     avoid = [norm(w.strip()) for w in (b.get("competitors","")+","+b.get("dislikes","")).split(",") if w.strip()]
+    avoid += [norm(n) for n in similar_to if norm(n)]
+    # Words copied straight from the brief make a descriptive, hard-to-own name.
+    literal = {norm(w) for w in a.get("keywords",[]) if len(norm(w))>=4} - set(required)
     rejected = {norm(n) for n in b.get("rejected",[])}
     seen, ranked = set(), []
     for idea in pool:
@@ -185,6 +193,8 @@ def rank(pool,b,a,*,preferred_source=None):
             continue
         if set(terms(name)) & {"fuck","shit","asshole","bastard"}:
             continue
+        if " " not in name and k in GENERIC:
+            continue
         seen.add(k)
         coined = any(x in idea["category"].lower() for x in ("invent","coin","blend","portmanteau"))
         vowels = bool(re.search("[aeiou]",k)) or not k.isascii()
@@ -196,6 +206,9 @@ def rank(pool,b,a,*,preferred_source=None):
             differentiation=8 if coined else 6, scalability=5 if coined else 4, digital=5 if len(k)<=12 else 3,cultural=3)
         overlap=sum(w["word"] in k for w in a.get("observed_naming_patterns",[]))
         breakdown["differentiation"]=max(2,breakdown["differentiation"]-2*overlap)
+        if any(w in k for w in literal):
+            breakdown["originality"]-=4
+            breakdown["differentiation"]=max(2,breakdown["differentiation"]-2)
         promise = a["promise"].strip().rstrip(".!")[:110]
         ideas = [promise, f"{name}. Made for {a['audience'].lower()}.",f"A fresh take on {a['industry'].lower()}."]
         ranked.append(dict(**idea,score=sum(breakdown.values()),breakdown=breakdown,

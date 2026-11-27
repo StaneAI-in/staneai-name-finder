@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   let recipes=[], board=null, activeTab="wordplay", stage=1, picks=[];
-  let epoch=0, pollTimer=0, starting=false, loadingSaved=false, selectionRevision=0;
+  let epoch=0, pollTimer=0, starting=false, loadingSaved=false, selectionRevision=0, checkToken=0;
   const stageNames=["","Bucket","Shortlist","Finalize name"];
   const pendingChanges=new Set();
   const freshTabs=()=>Object.fromEntries(recipes.map(r=>[r.id,{state:"loading",names:[],usage:null,message:""}]));
@@ -115,9 +115,15 @@
         line.append(action(["","Remove","Back to bucket","Back to shortlist"][stage],()=>changePick(row,stage-1)));
       }else line.append(make("small","In "+stageNames[row.stage]));
       if(stage===3) line.append(action("Check availability",async()=>{
-        const out=$("bucketChecks");out.textContent="Checking "+row.name+"…";
-        const result=await api("studio/verify",{id:row.id});
-        if(stage===3)out.replaceChildren(make("h2",row.name),evidenceList(result.checks));
+        // Only the latest click may write to the panel, and a failure must replace "Checking…".
+        const out=$("bucketChecks"), token=++checkToken;
+        out.textContent="Checking "+row.name+"…";
+        try{
+          const result=await api("studio/verify",{id:row.id});
+          if(token===checkToken && stage===3) out.replaceChildren(make("h2",row.name),evidenceList(result.checks));
+        }catch(err){
+          if(token===checkToken) out.textContent="Could not check "+row.name+". "+err.message;
+        }
       }));
       out.append(line);
     }
@@ -161,13 +167,18 @@
     if(!id||board.tabs[code].state==="loading")return;
     const version=++epoch,previous=board.tabs[code].state;
     clearTimeout(pollTimer);board.tabs[code].state="loading";drawBoard();
+    let started=false;
     try{
       await api("studio/refresh",{id,tab:code});
+      started=true;
       if(version===epoch){
         const updated=await api("studio/board?id="+encodeURIComponent(id));
         if(version===epoch){board=updated;drawBoard();}
       }
-    }catch(err){if(version===epoch){board.tabs[code].state=previous;tell(err.message);drawBoard();}}
+    }catch(err){
+      // If the server already started the batch, stay "loading" so polling picks up its names.
+      if(version===epoch){if(!started)board.tabs[code].state=previous;tell(err.message);drawBoard();}
+    }
     finally{if(version===epoch)watch(version);}
   };
   async function enter(){

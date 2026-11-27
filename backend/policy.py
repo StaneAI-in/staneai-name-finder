@@ -6,12 +6,13 @@ import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
-from .config import ROOT, number
+from .config import DATA, number
 
-USAGE = ROOT / ".local" / "quotas.sqlite"
-ACCOUNT_SETTINGS = ROOT / ".local" / "provider-settings.sqlite"
+USAGE = DATA / "quotas.sqlite"
+ACCOUNT_SETTINGS = DATA / "provider-settings.sqlite"
 STUDIO_ACCOUNTS = {"gemini","groq","serper","searchapi","tavily","jina"}
 FREE = {"openrouter","mwmbl","searxng","datamuse","dictionary","wikimedia","rdap","serpapi-account"}
+MODELS = {"openrouter","gemini","groq","cerebras"}
 METERED = {"gemini","groq","serper","tavily","brave","serpapi","searchapi","jina","namecheap","cerebras"}
 HOSTS = {"openrouter.ai":"openrouter","api.groq.com":"groq","generativelanguage.googleapis.com":"gemini",
          "api.cerebras.ai":"cerebras","api.mwmbl.org":"mwmbl","google.serper.dev":"serper",
@@ -124,10 +125,11 @@ def reserve(provider, *, slot=None, scope=None):
             with db:
                 db.execute("CREATE TABLE IF NOT EXISTS usage(day TEXT, provider TEXT, requests INTEGER, PRIMARY KEY(day,provider))")
                 db.execute("DELETE FROM usage WHERE day < ?",(day,))
-                free_model = slot is not None and free_only()
+                model_key = slot is not None and provider in MODELS
+                free_model = model_key and free_only()
                 cap = _daily_budget("DAILY_PROVIDER_REQUESTS", None if free_model else 100)
                 _reserve_daily(db, day, provider, cap, ProviderLimit("Daily provider request budget exhausted."))
-                if slot:
+                if model_key:
                     key_cap = _daily_budget("DAILY_REQUESTS_PER_MODEL_KEY", None if free_model else 25)
                     _reserve_daily(db, day, slot, key_cap, SlotLimit("Daily request budget for this key exhausted."))
         finally: db.close()

@@ -1,9 +1,11 @@
 """Outbound services. Call only the provider the user selected for the operation."""
+import http.client
 import ipaddress
 import json
 import os
 import re
 import socket
+import sqlite3
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -40,10 +42,21 @@ def key_slots(engine):
     return slots
 
 
+def search_keys(code):
+    """Search keys in order: SERPER_API_KEY, then SERPER_KEY_2_API_KEY up to SERPER_KEY_4_API_KEY."""
+    keys=[]
+    for index in range(1,5):
+        variable=SEARCH[code][1] if index==1 else f"{code.upper()}_KEY_{index}_API_KEY"
+        key=os.getenv(variable,"").strip()
+        if key and key not in [k for _,k in keys]:
+            keys.append((index,key))
+    return keys
+
+
 def configured():
     endpoints = {**ENGINES, **SEARCH, "reader":("Jina Reader","JINA_API_KEY")}
-    return {code: bool(key_slots(code)) if code in ENGINES else bool(os.getenv(spec[1], "").strip())
-            for code, spec in endpoints.items()}
+    return {code: bool(key_slots(code)) if code in ENGINES else bool(search_keys(code)) if code in SEARCH
+            else bool(os.getenv(spec[1], "").strip()) for code, spec in endpoints.items()}
 
 
 class ModelFailure(ValueError):
@@ -54,7 +67,24 @@ class ModelOutputFailure(ModelFailure):
     """The server responded but its output was unusable for this particular task."""
 
 
-def model_request(engine,url,body,trace):
+def decode_json(text):
+    """Read a JSON value from model text, tolerating code fences or a sentence around it."""
+    if not isinstance(text,str): raise ValueError("No text content.")
+    text=re.sub(r"^\s*```[a-zA-Z]*\s*|\s*```\s*$","",text.strip())
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    for opener,closer in (("{","}"),("[","]")):
+        start,end=text.find(opener),text.rfind(closer)
+        if 0<=start<end:
+            try: return json.loads(text[start:end+1])
+            except ValueError: pass
+    raise ValueError("No JSON found.")
+
+
+def model_request(engine,url,body,trace,parse=None):
+    """Try key 1, then 2, 3 and 4. Any per-key failure moves on to the next key."""
     blocked_groups=set()
     last_error=None
     for index,key,scope in key_slots(engine):
@@ -62,18 +92,28 @@ def model_request(engine,url,body,trace):
         slot=f"{engine}/key/{index}"
         try:
             data=p.get_json(url,headers={"Authorization":"Bearer "+key},body=body,timeout=65,slot=slot,scope=scope)
+            result=parse(data) if parse else data
             if trace is not None: trace["key_slot"]=index
-            return data
+            return result
         except policy.SlotLimit as exc:
             last_error=exc
             reason=str(exc)
+        except policy.ProviderLimit:
+            raise
+        except ModelOutputFailure as exc:
+            last_error=exc
+            reason="This key returned unusable output. Trying the next key."
         except HTTPError as exc:
             invalid_key=exc.code==401
             if exc.code in (400,403) and engine=="gemini":
                 try:
-                    details=json.loads(exc.read(16384))["error"].get("details",[])
-                    invalid_key=any(isinstance(d,dict) and d.get("reason") in {"API_KEY_INVALID","API_KEY_EXPIRED"} for d in details)
-                except (OSError,KeyError,TypeError,ValueError,AttributeError): pass
+                    error=json.loads(exc.read(16384))
+                    if isinstance(error,list): error=error[0]  # the OpenAI-compatible endpoint wraps it in a list
+                    error=error["error"]
+                    details=error.get("details",[])
+                    invalid_key=(any(isinstance(d,dict) and d.get("reason") in {"API_KEY_INVALID","API_KEY_EXPIRED"} for d in details)
+                                 or "api key" in str(error.get("message","")).lower())
+                except (OSError,KeyError,IndexError,TypeError,ValueError,AttributeError): pass
             if invalid_key:
                 policy.cooldown(slot,default=300)
                 reason="The provider rejected this key."
@@ -84,13 +124,47 @@ def model_request(engine,url,body,trace):
                 blocked_groups.add(scope)
                 policy.cooldown(scope,exc.headers.get("Retry-After"),300)
                 reason="The provider requires credit for this account."
+            elif exc.code>=500:
+                reason=f"The provider was temporarily unavailable (HTTP {exc.code})."
             else:
-                raise
+                # 403, 404, 413 and similar can be specific to one account, so another key may still work.
+                reason=f"The provider refused this key's request (HTTP {exc.code})."
             last_error=exc
+        except (OSError,http.client.HTTPException) as exc:
+            last_error=exc
+            reason="This key's request timed out or could not connect."
+        except sqlite3.Error as exc:
+            last_error=exc
+            reason="Local usage storage was busy for this key."
         if trace is not None:
             trace.setdefault("key_events",[]).append(dict(provider=engine,key_slot=index,reason=reason))
     if last_error is not None: raise last_error
     raise ModelFailure("No API key is configured.")
+
+
+def parse_output(data, target, profile):
+    response = data["choices"][0]
+    decoded = decode_json(response["message"]["content"])
+    if profile:
+        if not isinstance(decoded,dict) or not all(isinstance(decoded.get(k),str) and 0<len(decoded[k])<=160 for k in ("industry","audience","positioning")):
+            raise ValueError("Invalid profile")
+        words=decoded.get("keywords")
+        if not isinstance(words,list) or not all(isinstance(w,str) and 0<len(w)<=32 for w in words[:8]):
+            raise ValueError("Invalid keywords")
+        return {**{k:decoded[k] for k in ("industry","audience","positioning")},"keywords":words[:8]}
+    # Some free models name the list differently or return the bare list.
+    rows = decoded if isinstance(decoded,list) else next(
+        (decoded[k] for k in ("candidates","names","ideas","results") if isinstance(decoded.get(k),list)), None)
+    if not isinstance(rows,list):
+        raise ValueError("No candidate list")
+    names = []
+    limits={"name":80,"category":100,"meaning":500}
+    for row in rows[:target]:
+        if isinstance(row,dict) and all(isinstance(row.get(f),str) and 0<len(row[f].strip())<=limit for f,limit in limits.items()):
+            names.append({f:row[f].strip() for f in limits})
+    if not names:
+        raise ValueError("No valid candidates")
+    return names
 
 
 def generate(engine, instructions, content, target, *, profile=False, trace=None):
@@ -112,32 +186,15 @@ def generate(engine, instructions, content, target, *, profile=False, trace=None
                 {"role":"user","content":content}]
     body = {"model":model,"messages":messages,"response_format":{"type":"json_object"}}
     body["max_completion_tokens" if engine in ("groq","cerebras") else "max_tokens"] = max_tokens
+    def parse(data):
+        try:
+            return parse_output(data, target, profile)
+        except (KeyError,IndexError,ValueError,TypeError,AttributeError):
+            raise ModelOutputFailure("The API returned no usable output for this task.") from None
     try:
-        data = model_request(engine,url,body,trace)
-        response = data["choices"][0]
-        if response.get("finish_reason") != "stop":
-            raise ValueError()
-        decoded=json.loads(response["message"]["content"])
-        if profile:
-            if not isinstance(decoded,dict) or not all(isinstance(decoded.get(k),str) and 0<len(decoded[k])<=160 for k in ("industry","audience","positioning")):
-                raise ValueError("Invalid profile")
-            words=decoded.get("keywords")
-            if not isinstance(words,list) or not all(isinstance(w,str) and 0<len(w)<=32 for w in words[:8]):
-                raise ValueError("Invalid keywords")
-            return {**{k:decoded[k] for k in ("industry","audience","positioning")},"keywords":words[:8]}
-        rows = decoded["candidates"]
-        if not isinstance(rows,list):
-            raise ValueError()
-        names = []
-        for row in rows[:target]:
-            if not isinstance(row,dict):
-                continue
-            limits={"name":80,"category":100,"meaning":500}
-            if all(isinstance(row.get(f),str) and 0<len(row[f].strip())<=limit for f,limit in limits.items()):
-                names.append({f:row[f].strip() for f in limits})
-        if not names:
-            raise ValueError()
-        return names
+        return model_request(engine,url,body,trace,parse)
+    except ModelFailure:
+        raise
     except HTTPError as error:
         reason={401:"The API key was rejected.",403:"Access was denied.",402:"Account credit is required.",
                 429:"The rate limit or quota was reached."}.get(error.code,"The provider could not complete this request.")
@@ -155,6 +212,10 @@ def generate(engine, instructions, content, target, *, profile=False, trace=None
         else:
             reason="This server could not reach the API."
         raise ModelFailure(reason) from None
+    except http.client.HTTPException:
+        raise ModelFailure("The API connection dropped before the answer arrived.") from None
+    except sqlite3.Error:
+        raise ModelFailure("Local usage storage was busy. Try again.") from None
     except (KeyError,IndexError,ValueError,TypeError,AttributeError):
         raise ModelOutputFailure("The API returned no usable output for this task.") from None
 
@@ -163,26 +224,33 @@ def search(code, query, refresh=False):
     if code=="default":
         return p.search(query,refresh)
     label, env_key = SEARCH[code]
-    key = os.getenv(env_key)
     manual = "https://www.google.com/search?"+urlencode({"q":query})
     limit = "One search index and a bounded result set."
     def lookup():
+        # Key 1 first; a limit, error or bad response on one key moves to the next.
+        for index,key in search_keys(code):
+            found=attempt(index,key)
+            if found: return {**found,"key_slot":index}
+        return p.evidence("Provider unavailable",label,"No usable search response. Check configuration, quota and network.",
+                          limit,manual,links=[])
+    def attempt(index,key):
+        slot=f"{code}/key/{index}"
         try:
-            if not key:
-                raise ValueError()
             if code=="serper":
-                data=p.get_json("https://google.serper.dev/search",headers={"X-API-KEY":key},body={"q":query,"num":5},timeout=12)
+                data=p.get_json("https://google.serper.dev/search",headers={"X-API-KEY":key},body={"q":query,"num":5},
+                                timeout=12,slot=slot,scope=slot)
                 rows=data["organic"]
             elif code=="tavily":
                 data=p.get_json("https://api.tavily.com/search",headers={"Authorization":"Bearer "+key},
-                                body={"query":query,"search_depth":"basic","max_results":5},timeout=15)
+                                body={"query":query,"search_depth":"basic","max_results":5},timeout=15,slot=slot,scope=slot)
                 rows=data["results"]
             elif code=="serpapi":
-                data=p.get_json("https://serpapi.com/search.json",{"engine":"google","q":query,"api_key":key,"num":5},timeout=12)
+                data=p.get_json("https://serpapi.com/search.json",{"engine":"google","q":query,"api_key":key,"num":5},
+                                timeout=12,slot=slot,scope=slot)
                 rows=data["organic_results"]
             else:
                 data=p.get_json("https://www.searchapi.io/api/v1/search",{"engine":"google","q":query},
-                                {"Authorization":"Bearer "+key},timeout=20)
+                                {"Authorization":"Bearer "+key},timeout=20,slot=slot,scope=slot)
                 rows=data["organic_results"]
             if not isinstance(rows,list):
                 raise ValueError()
@@ -196,9 +264,12 @@ def search(code, query, refresh=False):
                 raise ValueError()
             return p.evidence("Results returned" if links else "No conflict found in checked sources",label,
                               f"{len(links)} results for {query}",limit,manual,links=links)
-        except (OSError,ValueError,KeyError,TypeError,AttributeError):
-            return p.evidence("Provider unavailable",label,"No usable search response. Check configuration, quota and network.",
-                              limit,manual,links=[])
+        except HTTPError as exc:
+            if exc.code in (401,403): policy.cooldown(slot,default=300)
+            elif exc.code==402: policy.cooldown(slot,default=3600)
+            return None
+        except (OSError,ValueError,KeyError,TypeError,AttributeError,http.client.HTTPException,sqlite3.Error):
+            return None
     return p.cached(label,query,3600,lookup,refresh)
 
 

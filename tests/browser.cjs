@@ -2,16 +2,27 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const fixture = process.env.STANEAI_E2E_FIXTURE === "1";
+const privateTest = fixture && process.env.STANEAI_E2E_PRIVATE === "1";
+const appUrl = process.env.APP_URL || "http://127.0.0.1:8765";
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH || undefined, headless: true });
   try {
+    if(privateTest){
+      const anonymous=await browser.newContext({ignoreHTTPSErrors:true});
+      for(const path of ["/","/app.js","/api/settings","/api/studio/selections"]){
+        assert.equal((await anonymous.request.get(new URL(path,appUrl).href)).status(),401);
+      }
+      await anonymous.close();
+    }
     for (const width of [1280,390]) {
-      const context = await browser.newContext({viewport:{width,height:850}});
+      const user=width===1280?"founder":"cofounder";
+      const credentials=privateTest?{username:user,password:process.env["STANEAI_"+user.toUpperCase()+"_PASSWORD"],origin:appUrl}:undefined;
+      const context = await browser.newContext({viewport:{width,height:850},httpCredentials:credentials,ignoreHTTPSErrors:privateTest});
       const page = await context.newPage();
       const errors=[];
       page.on("pageerror",e=>errors.push(e.message));
-      await page.goto(process.env.APP_URL || "http://127.0.0.1:8765");
+      await page.goto(appUrl);
       const available=await (await page.request.get(new URL("/api/settings",page.url()).href)).json();
       assert.equal(available.free_only,true);
       assert.equal(await page.locator("#engine, #search_provider, [name=mode]").count(),0);

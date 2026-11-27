@@ -1,0 +1,11 @@
+**
+!app.py
+!hosted.py
+!backend/
+!backend/*.py
+!backend/schema.sql
+!dist/
+!dist/*.html
+!dist/*.css
+!dist/*.js
+!dist/*.webp

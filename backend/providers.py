@@ -10,10 +10,10 @@ from datetime import datetime, timezone
 from urllib.parse import urlencode, quote, urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError
-from .config import ROOT
+from .config import DATA, ROOT
 from . import policy
 
-CACHE = ROOT / ".local" / "research.sqlite"
+CACHE = DATA / "research.sqlite"
 search_lock = threading.Lock()
 next_search = 0.0
 
@@ -65,7 +65,8 @@ def get_json(base, params=None, headers=None, *, timeout=4, body=None, slot=None
             time.sleep(.4)
         except OSError:
             policy.observed(provider,"Unreachable")
-            policy.cooldown(provider,default=20)
+            # A timeout on one key must not block that provider's other keys.
+            policy.cooldown(slot or provider,default=20)
             raise
 
 

@@ -8,6 +8,14 @@ if (ROOT / ".env").exists():
             os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
+def data_dir():
+    """Where the SQLite files live. Point STANEAI_DATA_DIR at a persistent disk when hosting."""
+    return Path(os.getenv("STANEAI_DATA_DIR", "").strip() or ROOT / ".local")
+
+
+DATA = data_dir()
+
+
 def number(key, default, lower, upper):
     try:
         return max(lower, min(upper, float(os.getenv(key, default))))
