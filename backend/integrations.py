@@ -124,10 +124,13 @@ def model_request(engine,url,body,trace,parse=None):
                 blocked_groups.add(scope)
                 policy.cooldown(scope,exc.headers.get("Retry-After"),300)
                 reason="The provider requires credit for this account."
+            elif exc.code in (400,404,413):
+                # The request itself is wrong (bad body, model or URL, too large); another key would fail the same way.
+                raise
             elif exc.code>=500:
                 reason=f"The provider was temporarily unavailable (HTTP {exc.code})."
             else:
-                # 403, 404, 413 and similar can be specific to one account, so another key may still work.
+                # 403 and similar can be specific to one account, so another key may still work.
                 reason=f"The provider refused this key's request (HTTP {exc.code})."
             last_error=exc
         except (OSError,http.client.HTTPException) as exc:
@@ -144,6 +147,8 @@ def model_request(engine,url,body,trace,parse=None):
 
 def parse_output(data, target, profile):
     response = data["choices"][0]
+    if str(response.get("finish_reason") or "").lower() == "length":
+        raise ValueError("Output hit the token limit")  # a partial list must fail over, not pass as a full batch
     decoded = decode_json(response["message"]["content"])
     if profile:
         if not isinstance(decoded,dict) or not all(isinstance(decoded.get(k),str) and 0<len(decoded[k])<=160 for k in ("industry","audience","positioning")):

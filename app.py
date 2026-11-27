@@ -184,12 +184,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
-    """Refuse a port that is already taken. On Windows SO_REUSEADDR would let two servers share it."""
+    """Refuse a port that is already taken. On Windows SO_REUSEADDR would let two servers share it,
+    so it uses exclusive binding. Elsewhere SO_REUSEADDR only allows quick restarts over TIME_WAIT."""
     allow_reuse_address=False
 
     def server_bind(self):
         if hasattr(socket,"SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        else:
+            self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         super().server_bind()
 
 

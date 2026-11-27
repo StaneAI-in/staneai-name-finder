@@ -16,7 +16,9 @@ def create_app():
     if (external.scheme != "https" or not external.hostname or external.username is not None
             or external.password is not None or external.path or external.query or external.fragment):
         raise ValueError("Set STANEAI_PUBLIC_ORIGIN to the private app's HTTPS origin.")
-    origin = "https://" + external.netloc.lower()
+    # Browsers omit the default port from Host and Origin, so https://host:443 must compare as https://host.
+    host = external.netloc.lower().removesuffix(":443")
+    origin = "https://" + host
     if not policy.free_only():
         raise ValueError("Hosted naming requires free-only provider settings.")
 
@@ -32,7 +34,7 @@ def create_app():
         origin_header = environ.get("HTTP_ORIGIN")
         scheme, _, token = environ.get("HTTP_AUTHORIZATION", "").partition(" ")
         digest = hashlib.sha256(token.encode("latin-1")).digest()
-        if environ["wsgi.url_scheme"] != "https" or environ.get("HTTP_HOST", "").lower() != external.netloc.lower():
+        if environ["wsgi.url_scheme"] != "https" or environ.get("HTTP_HOST", "").lower().removesuffix(":443") != host:
             result = response({"error": "Use the configured HTTPS address."}, 403)
         elif scheme.lower() != "basic" or not any(hmac.compare_digest(digest, expected) for expected in credentials):
             result = response({"error": "Sign in to the founders' workspace."}, 401)

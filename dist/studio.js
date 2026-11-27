@@ -122,7 +122,7 @@
           const result=await api("studio/verify",{id:row.id});
           if(token===checkToken && stage===3) out.replaceChildren(make("h2",row.name),evidenceList(result.checks));
         }catch(err){
-          if(token===checkToken) out.textContent="Could not check "+row.name+". "+err.message;
+          if(token===checkToken && stage===3) out.textContent="Could not check "+row.name+". "+err.message;
         }
       }));
       out.append(line);

@@ -1,4 +1,5 @@
 """Five independent naming batches and the single-owner selection buckets."""
+import http.client
 import json
 import re
 import secrets
@@ -62,9 +63,14 @@ def context_for(code, brief, profile):
     order+=[s for s in workflow.search_order() if s!=provider]
     evidence=[]
     for service in order[:3]:
-        if service in api.SEARCH: found=api.search(service,query)
-        elif service=="searxng": found=workflow.searx_search(query,False)
-        else: found=p_search(query,service)
+        try:
+            if service in api.SEARCH: found=api.search(service,query)
+            elif service=="searxng": found=workflow.searx_search(query,False)
+            else: found=p_search(query,service)
+        except (OSError,ValueError,KeyError,TypeError,sqlite3.Error,http.client.HTTPException):
+            # A down or misconfigured service must not end the batch: record it and try the next one.
+            found=providers.evidence("Provider unavailable",service,"Search did not return usable evidence.",
+                                     "This service could not be reached.","",links=[])
         evidence.append(found)
         if found["status"]!="Provider unavailable": break
     links=evidence[-1].get("links",[]) if evidence else []
@@ -152,7 +158,7 @@ def get_board(ident,refresh=None):
 
 
 def selection_db():
-    DB.parent.mkdir(exist_ok=True)
+    DB.parent.mkdir(parents=True,exist_ok=True)
     db=sqlite3.connect(DB,timeout=8)
     db.execute("""CREATE TABLE IF NOT EXISTS picks (
         id TEXT PRIMARY KEY, stage INTEGER NOT NULL, row TEXT NOT NULL, brief TEXT NOT NULL)""")

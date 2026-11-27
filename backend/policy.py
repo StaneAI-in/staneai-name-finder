@@ -54,7 +54,7 @@ def confirmed_accounts():
 def set_confirmation(provider,confirmed):
     if provider not in STUDIO_ACCOUNTS or type(confirmed) is not bool: raise ValueError("Invalid account setting.")
     with lock:
-        ACCOUNT_SETTINGS.parent.mkdir(exist_ok=True)
+        ACCOUNT_SETTINGS.parent.mkdir(parents=True,exist_ok=True)
         db=sqlite3.connect(ACCOUNT_SETTINGS,timeout=4)
         try:
             with db:
@@ -118,7 +118,7 @@ def reserve(provider, *, slot=None, scope=None):
         remaining = max(cooldowns.get(slot, 0), cooldowns.get(scope, 0)) - time.monotonic()
         if slot and remaining > 0:
             raise SlotLimit(f"This key or its quota group can retry in {int(remaining)+1} seconds.")
-        USAGE.parent.mkdir(exist_ok=True)
+        USAGE.parent.mkdir(parents=True,exist_ok=True)
         db=sqlite3.connect(USAGE,timeout=4)
         try:
             day=datetime.now(timezone.utc).date().isoformat()

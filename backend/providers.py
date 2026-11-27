@@ -72,7 +72,7 @@ def get_json(base, params=None, headers=None, *, timeout=4, body=None, slot=None
 
 @contextmanager
 def database():
-    CACHE.parent.mkdir(exist_ok=True)
+    CACHE.parent.mkdir(parents=True,exist_ok=True)
     conn = sqlite3.connect(CACHE, timeout=5)
     conn.execute((ROOT / "backend/schema.sql").read_text())
     try:

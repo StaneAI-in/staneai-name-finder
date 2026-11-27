@@ -10,7 +10,9 @@ if (ROOT / ".env").exists():
 
 def data_dir():
     """Where the SQLite files live. Point STANEAI_DATA_DIR at a persistent disk when hosting."""
-    return Path(os.getenv("STANEAI_DATA_DIR", "").strip() or ROOT / ".local")
+    path = Path(os.getenv("STANEAI_DATA_DIR", "").strip() or ROOT / ".local")
+    # A relative setting is read from the project folder, not from whatever directory the server started in.
+    return path if path.anchor else ROOT / path
 
 
 DATA = data_dir()
