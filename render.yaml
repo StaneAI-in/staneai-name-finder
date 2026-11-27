@@ -1,0 +1,27 @@
+# Render Blueprint for the private two-founder workspace at https://namefinder.staneai.in.
+# Free plan: the disk is not persistent, so buckets, account confirmations and local quota counters
+# reset on every restart or redeploy, and the service sleeps after 15 idle minutes.
+services:
+  - type: web
+    name: staneai-name-finder
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    autoDeploy: true
+    domains:
+      - namefinder.staneai.in
+    envVars:
+      - key: STANEAI_PUBLIC_ORIGIN
+        value: https://namefinder.staneai.in
+      - key: FREE_ONLY
+        value: "true"
+      - key: ALLOW_PAID_APIS
+        value: "false"
+      # Entered in the Render dashboard, never committed. Each at least 20 characters and different.
+      - key: STANEAI_FOUNDER_PASSWORD
+        sync: false
+      - key: STANEAI_COFOUNDER_PASSWORD
+        sync: false
+      # Provider keys (GEMINI_API_KEY, GROQ_API_KEY, SERPER_API_KEY, ...) are added with
+      # Environment > "Add from .env" in the dashboard.
