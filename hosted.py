@@ -8,6 +8,8 @@ from urllib.parse import SplitResult, urlsplit
 
 from app import get_response, post_response, response
 from backend import policy
+from backend.config import ROOT
+from backend.web_login import BrowserLogin, redirect
 
 
 def create_app():
@@ -30,20 +32,36 @@ def create_app():
         token = base64.b64encode(f"{username}:{password}".encode())
         credentials.append(hashlib.sha256(token).digest())
 
+    browser = BrowserLogin(passwords)
     def application(environ, start_response):
         origin_header = environ.get("HTTP_ORIGIN")
         scheme, _, token = environ.get("HTTP_AUTHORIZATION", "").partition(" ")
         digest = hashlib.sha256(token.encode("latin-1")).digest()
+        path = environ["PATH_INFO"]
+        method = environ["REQUEST_METHOD"]
+        session = browser.session(environ)
         if environ["wsgi.url_scheme"] != "https" or environ.get("HTTP_HOST", "").lower().removesuffix(":443") != host:
             result = response({"error": "Use the configured HTTPS address."}, 403)
-        elif scheme.lower() != "basic" or not any(hmac.compare_digest(digest, expected) for expected in credentials):
-            result = response({"error": "Sign in to the founders' workspace."}, 401)
-            result[1].append(("WWW-Authenticate", 'Basic realm="StaneAI founders", charset="UTF-8"'))
         elif origin_header is not None and origin_header != origin:
             result = response({"error": "Invalid request origin."}, 403)
+        elif path == "/login" and method == "GET":
+            result = redirect("/") if session else response(browser.page, kind="text/html; charset=utf-8")
+        elif path in ("/login", "/logout") and method == "POST":
+            if origin_header != origin:
+                result = response({"error": "Invalid request origin."}, 403)
+            else:
+                result = browser.submit(environ, response) if path == "/login" else browser.logout(session)
+        elif method == "GET" and path in ("/login.css", "/staneai.webp"):
+            kind = "text/css" if path.endswith(".css") else "image/webp"
+            result = response((ROOT / "dist" / path[1:]).read_bytes(), kind=kind)
+        elif not session and (scheme.lower() != "basic" or not any(hmac.compare_digest(digest, expected) for expected in credentials)):
+            result = redirect("/login") if method == "GET" and path in ("/", "/index.html") and not scheme else response({"error": "Sign in required."}, 401)
         elif environ["REQUEST_METHOD"] == "GET":
             route = SplitResult("", "", environ["PATH_INFO"], environ.get("QUERY_STRING", ""), "")
             result = get_response(route)
+            if session and path in ("/", "/index.html") and result[0] == 200:
+                logout = b'<form action="/logout" method="post"><button type="submit">Sign out</button></form>'
+                result = response(result[2].replace(b"</nav>", logout + b"</nav>", 1), kind="text/html; charset=utf-8")
         elif environ["REQUEST_METHOD"] == "POST":
             kind = environ.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower()
             result = post_response(environ["PATH_INFO"], kind, environ.get("CONTENT_LENGTH"), environ["wsgi.input"])

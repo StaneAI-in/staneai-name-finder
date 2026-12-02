@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#172723">
+  <title>Sign in · StaneAI Name Finder</title>
+  <link rel="stylesheet" href="/login.css">
+</head>
+<body>
+  <main>
+    <img src="/staneai.webp" alt="StaneAI">
+    <p class="product">Business Name Finder</p>
+    <h1>Sign in</h1>
+    <!-- login-message -->
+    <form action="/login" method="post">
+      <label for="account">Email or username</label>
+      <input id="account" name="account" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>

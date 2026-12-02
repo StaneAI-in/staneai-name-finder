@@ -6,6 +6,7 @@ import unittest
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 import hosted
 from backend import studio
@@ -49,11 +50,28 @@ class HostedWorkspaceTests(unittest.TestCase):
     def test_page_assets_and_api_require_the_two_configured_logins(self):
         for path in ("/", "/app.js", "/api/settings", "/api/studio/selections"):
             status, headers, _ = self.call(path)
-            self.assertEqual(status, 401)
-            self.assertIn("WWW-Authenticate", headers)
+            self.assertEqual(status, 303 if path == "/" else 401)
+            self.assertNotIn("WWW-Authenticate", headers)
             self.assertEqual(self.call(path, "another-user", self.passwords["founder"])[0], 401)
             self.assertEqual(self.call(path, "founder", self.passwords["cofounder"])[0], 401)
         self.assertEqual(self.call("/api/studio/start", data={"brief": "Coffee"})[0], 401)
+
+    def test_form_session_and_logout(self):
+        self.assertIn(b'autocomplete="current-password"', self.call("/login")[2])
+        with patch.dict(os.environ, {"STANEAI_WEB_PASSWORD": "fixture-web-password"}):
+            self.app = hosted.create_app()
+        body = urlencode({"account": "divyanshu@staneai.in", "password": "fixture-web-password"}).encode()
+        opts = {"CONTENT_TYPE": "application/x-www-form-urlencoded", "CONTENT_LENGTH": str(len(body)),
+                "REQUEST_METHOD": "POST", "HTTP_ORIGIN": self.origin}
+        self.assertEqual(self.call("/login", **{**opts, "HTTP_ORIGIN": "https://wrong.example", "wsgi.input": BytesIO(body)})[0], 403)
+        status, headers, _ = self.call("/login", **opts, **{"wsgi.input": BytesIO(body)})
+        self.assertEqual(status, 303)
+        cookie = headers["Set-Cookie"].split(";")[0]
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        self.assertEqual(self.call("/api/settings", HTTP_COOKIE=cookie)[0], 200)
+        self.assertIn(b"Sign out", self.call("/", HTTP_COOKIE=cookie)[2])
+        self.assertEqual(self.call("/logout", HTTP_COOKIE=cookie, REQUEST_METHOD="POST", HTTP_ORIGIN=self.origin)[0], 303)
+        self.assertEqual(self.call("/api/settings", HTTP_COOKIE=cookie)[0], 401)
 
     def test_requires_https_canonical_host_and_same_origin(self):
         for overrides in ({"wsgi.url_scheme": "http"}, {"HTTP_HOST": "different.example.test"},
